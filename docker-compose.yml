@@ -14,6 +14,27 @@ services:
       timeout: 5s
       retries: 5
 
+  # Internal only: no published ports, and a network without internet access.
+  face-service:
+    build:
+      context: ./face-service
+      target: runtime
+    container_name: haqqania-face-service
+    restart: unless-stopped
+    environment:
+      FACE_SERVICE_TOKEN: "${FACE_SERVICE_TOKEN:?Set FACE_SERVICE_TOKEN in .env (openssl rand -hex 32)}"
+      FACE_WORKERS: "${FACE_WORKERS:-2}"
+    networks:
+      - biometric
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+
   backend:
     build:
       context: ../haqqania-backend
@@ -23,6 +44,13 @@ services:
     depends_on:
       mongo:
         condition: service_healthy
+      # Started, not healthy: without it the rest of the system (and manual
+      # attendance) must keep working.
+      face-service:
+        condition: service_started
+    networks:
+      - default
+      - biometric
     environment:
       NODE_ENV: production
       PORT: 5006
@@ -34,6 +62,7 @@ services:
       JWT_REFRESH_EXPIRES_IN: "7d"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       ENCRYPTION_KEY: "${ENCRYPTION_KEY:-haqqania_prod_key}"
+      WEB_HOSTED_URL: "${WEB_HOSTED_URL:-http://localhost:3000}"
       CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:3000}"
       EMAIL_PROVIDER: "${EMAIL_PROVIDER:-resend}"
       RESEND_API_KEY: "${RESEND_API_KEY:-}"
@@ -43,6 +72,21 @@ services:
       SMTP_USER: "${SMTP_USER:-}"
       SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
       SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
+      TRUST_PROXY: "${TRUST_PROXY:-}"
+      FACE_SERVICE_URL: "http://face-service:8000"
+      FACE_SERVICE_TOKEN: "${FACE_SERVICE_TOKEN:?Set FACE_SERVICE_TOKEN in .env (openssl rand -hex 32)}"
+      FACE_SERVICE_TIMEOUT_MS: "${FACE_SERVICE_TIMEOUT_MS:-8000}"
+      BIOMETRIC_ENCRYPTION_KEY: "${BIOMETRIC_ENCRYPTION_KEY:?Set BIOMETRIC_ENCRYPTION_KEY in .env (openssl rand -base64 32)}"
+      BIOMETRIC_KEY_ID: "${BIOMETRIC_KEY_ID:-k1}"
+      BIOMETRIC_PREVIOUS_KEYS: "${BIOMETRIC_PREVIOUS_KEYS:-}"
+      FACE_MATCH_THRESHOLD: "${FACE_MATCH_THRESHOLD:-}"
+      FACE_CONTINUITY_THRESHOLD: "${FACE_CONTINUITY_THRESHOLD:-}"
+      LIVENESS_THRESHOLD: "${LIVENESS_THRESHOLD:-}"
+      LIVENESS_TURN_YAW: "${LIVENESS_TURN_YAW:-}"
+      LIVENESS_NOD_PITCH: "${LIVENESS_NOD_PITCH:-}"
+      FACE_MIN_BRIGHTNESS: "${FACE_MIN_BRIGHTNESS:-}"
+      FACE_MIN_CONTRAST: "${FACE_MIN_CONTRAST:-}"
+      FACE_MIN_SHARPNESS: "${FACE_MIN_SHARPNESS:-}"
       SEED_SUPER_ADMIN_EMAIL: "${SEED_SUPER_ADMIN_EMAIL:-superadmin@haqqania.edu.pk}"
       SEED_SUPER_ADMIN_PASSWORD: "${SEED_SUPER_ADMIN_PASSWORD:-ChangeMe123!}"
       SWAGGER_USERNAME: "${SWAGGER_USERNAME:-admin}"
@@ -65,6 +109,10 @@ services:
       BACKEND_INTERNAL_URL: http://backend:5006
     ports:
       - "3000:3000"
+
+networks:
+  biometric:
+    internal: true
 
 volumes:
   haqqania_mongo_data:

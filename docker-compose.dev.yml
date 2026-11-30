@@ -1,0 +1,9 @@
+# Local development only: lets a backend started with `npm run start:dev` reach
+# the face service. Bound to this machine. Do not use on the server.
+services:
+  face-service:
+    networks:
+      - default
+      - biometric
+    ports:
+      - "127.0.0.1:8010:8000"
