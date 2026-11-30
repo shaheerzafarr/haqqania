@@ -7,7 +7,12 @@ import React, {
   useEffect,
   useState,
 } from 'react';
-import { apiRequest, setStoredToken } from '@/lib/api';
+import {
+  apiRequest,
+  getCurrencySymbol,
+  setCurrencySymbol,
+  setStoredToken,
+} from '@/lib/api';
 
 export type UserRole = 'super-admin' | 'admin' | 'teacher';
 
@@ -22,6 +27,16 @@ export interface AuthUser {
     _id: string;
     name: UserRole;
   };
+  /** First sign-in is not finished: only the face scan is available. */
+  faceEnrollmentRequired?: boolean;
+  /** Teachers: false when the face is not used and location alone is enough. */
+  biometricRequired?: boolean;
+}
+
+/** Where a user belongs right after signing in. */
+export function homePath(user: AuthUser): string {
+  if (user.faceEnrollmentRequired) return '/teacher/biometric';
+  return user.role?.name === 'teacher' ? '/teacher/attendance' : '/dashboard';
 }
 
 interface AuthContextValue {
@@ -37,17 +52,28 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  // Changes only when the stored symbol turns out to be out of date.
+  const [displayKey, setDisplayKey] = useState(0);
+
+  const loadDisplaySettings = useCallback(async (me: AuthUser) => {
+    if (me.faceEnrollmentRequired) return; // not available to them yet
+    const settings = await apiRequest('/school-settings').catch(() => null);
+    const before = getCurrencySymbol();
+    setCurrencySymbol(settings?.feeRules?.currencySymbol);
+    if (getCurrencySymbol() !== before) setDisplayKey((k) => k + 1);
+  }, []);
 
   const refreshUser = useCallback(async () => {
     try {
       const me = await apiRequest<AuthUser>('/users/me');
       setUser(me);
+      loadDisplaySettings(me);
     } catch {
       setUser(null);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadDisplaySettings]);
 
   useEffect(() => {
     refreshUser();
@@ -65,6 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setStoredToken(res.token);
     }
     setUser(res.user);
+    loadDisplaySettings(res.user);
     return res.user;
   };
 
@@ -81,7 +108,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{ user, loading, refreshUser, login, logout }}
     >
-      {children}
+      <React.Fragment key={displayKey}>{children}</React.Fragment>
     </AuthContext.Provider>
   );
 }

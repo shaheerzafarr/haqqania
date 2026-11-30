@@ -18,17 +18,23 @@ export default function SchoolConfigurationPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
+  // False until the saved values are shown, so blanks cannot be saved over them.
+  const [ready, setReady] = useState(false);
+
+  const show = (res: any) => {
+    setForm({
+      madrasaName: res.madrasaName || '',
+      tagline: res.tagline || '',
+      address: res.address || '',
+      phone: res.phone || '',
+      email: res.email || '',
+    });
+    setReady(true);
+  };
+
   useEffect(() => {
     apiRequest<any>('/school-settings')
-      .then((res) => {
-        setForm({
-          madrasaName: res.madrasaName || '',
-          tagline: res.tagline || '',
-          address: res.address || '',
-          phone: res.phone || '',
-          email: res.email || '',
-        });
-      })
+      .then(show)
       .catch((err: any) => setError(err?.message || 'Failed to load settings.'))
       .finally(() => setLoading(false));
   }, []);
@@ -39,10 +45,12 @@ export default function SchoolConfigurationPage() {
     setError('');
     setSuccess('');
     try {
-      await apiRequest('/school-settings', {
-        method: 'PATCH',
-        body: JSON.stringify(form),
-      });
+      show(
+        await apiRequest('/school-settings', {
+          method: 'PATCH',
+          body: JSON.stringify(form),
+        }),
+      );
       setSuccess('Madrasa profile configuration saved.');
     } catch (err: any) {
       setError(err?.message || 'Failed to save configuration.');
@@ -62,8 +70,10 @@ export default function SchoolConfigurationPage() {
 
         <Card>
           <CardHeader title="Madrasa Information" />
-          {loading ? (
-            <div className="p-6 text-sm text-[#53615B]">Loading...</div>
+          {!ready ? (
+            <div className="p-6 text-sm text-[#53615B]">
+              {loading ? 'Loading...' : 'Reload the page to try again.'}
+            </div>
           ) : (
             <form onSubmit={handleSubmit} className="p-5 space-y-4 text-sm">
               <div>

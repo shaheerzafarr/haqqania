@@ -18,9 +18,12 @@ export function setStoredToken(token: string | null) {
 
 export class ApiError extends Error {
   statusCode: number;
-  constructor(message: string, statusCode = 400) {
+  /** Machine-readable reason, when the server supplies one. */
+  code?: string;
+  constructor(message: string, statusCode = 400, code?: string) {
     super(message);
     this.statusCode = statusCode;
+    this.code = code;
   }
 }
 
@@ -50,13 +53,42 @@ export async function apiRequest<T = any>(
     const msg = Array.isArray(errors)
       ? errors.join(', ')
       : payload?.message || payload?.error || 'Request failed';
-    throw new ApiError(msg, res.status);
+    // The server refuses everything else until enrollment is done, including when
+    // an administrator starts requiring it while the teacher is signed in.
+    if (
+      payload?.code === 'FACE_ENROLLMENT_REQUIRED' &&
+      typeof window !== 'undefined' &&
+      window.location.pathname !== '/teacher/biometric'
+    ) {
+      window.location.assign('/teacher/biometric');
+    }
+    throw new ApiError(msg, res.status, payload?.code);
   }
 
   return (payload?.data !== undefined ? payload.data : payload) as T;
 }
 
-export function formatCurrency(amount: number | undefined | null, symbol = 'Rs.') {
+const CURRENCY_STORAGE_KEY = 'haqqania_currency_symbol';
+let currencySymbol: string | null = null;
+
+/** The symbol saved under Fee Configuration. Kept locally for the next visit. */
+export function getCurrencySymbol(): string {
+  if (currencySymbol === null && typeof window !== 'undefined') {
+    currencySymbol = window.localStorage.getItem(CURRENCY_STORAGE_KEY);
+  }
+  return currencySymbol || 'Rs.';
+}
+
+export function setCurrencySymbol(symbol: string | undefined) {
+  if (!symbol) return;
+  currencySymbol = symbol;
+  window.localStorage.setItem(CURRENCY_STORAGE_KEY, symbol);
+}
+
+export function formatCurrency(
+  amount: number | undefined | null,
+  symbol = getCurrencySymbol(),
+) {
   const num = Number(amount || 0);
   return `${symbol} ${num.toLocaleString('en-PK')}`;
 }
@@ -79,14 +111,45 @@ export function formatDate(dateInput?: string | Date | null): string {
   });
 }
 
+function inPakistanTime(date: Date): Date {
+  // Madrasa attendance times are stored and displayed in Asia/Karachi (+05:00)
+  return new Date(date.getTime() + 5 * 60 * 60 * 1000);
+}
+
+function padNumber(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
 export function formatTime(dateInput?: string | Date | null): string {
   if (!dateInput) return '—';
   const d = new Date(dateInput);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const pkt = inPakistanTime(d);
+  return `${padNumber(pkt.getUTCHours())}:${padNumber(pkt.getUTCMinutes())}`;
+}
+
+export function toDateTimeLocalValue(input?: string | Date | null): string {
+  if (!input) return '';
+  const date = new Date(input);
+  if (Number.isNaN(date.getTime())) return '';
+  const pkt = inPakistanTime(date);
+  return `${pkt.getUTCFullYear()}-${padNumber(pkt.getUTCMonth() + 1)}-${padNumber(pkt.getUTCDate())}T${padNumber(pkt.getUTCHours())}:${padNumber(pkt.getUTCMinutes())}`;
+}
+
+export function toIsoFromDateTimeLocal(value?: string): string | undefined {
+  if (!value) return undefined;
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})$/.exec(value);
+  return match ? `${match[1]}:00+05:00` : undefined;
+}
+
+export function toIsoFromDateAndTime(
+  dateKey: string,
+  time?: string,
+): string | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !/^\d{2}:\d{2}$/.test(time || '')) {
+    return undefined;
+  }
+  return toIsoFromDateTimeLocal(`${dateKey}T${time as string}`);
 }
 
 export function currentMonthKey(): string {

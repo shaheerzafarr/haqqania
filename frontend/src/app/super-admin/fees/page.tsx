@@ -10,7 +10,7 @@ import {
   Modal,
   StatusBadge,
 } from '@/components/Ui';
-import { apiRequest, formatCurrency } from '@/lib/api';
+import { apiRequest, formatCurrency, setCurrencySymbol } from '@/lib/api';
 
 export default function FeeConfigurationPage() {
   const [structures, setStructures] = useState<any[]>([]);
@@ -31,6 +31,9 @@ export default function FeeConfigurationPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
+  // False until the saved rules are shown, so defaults cannot be saved over them.
+  const [ready, setReady] = useState(false);
+
   const loadData = useCallback(async () => {
     try {
       const [sList, settings] = await Promise.all([
@@ -38,7 +41,8 @@ export default function FeeConfigurationPage() {
         apiRequest<any>('/school-settings'),
       ]);
       setStructures(sList || []);
-      if (settings.feeRules) setFeeRules(settings.feeRules);
+      setFeeRules(settings.feeRules);
+      setReady(true);
     } catch (err: any) {
       setError(err?.message || 'Failed to load fee configuration.');
     }
@@ -53,7 +57,7 @@ export default function FeeConfigurationPage() {
     setError('');
     setSuccess('');
     try {
-      await apiRequest('/school-settings', {
+      const saved = await apiRequest('/school-settings', {
         method: 'PATCH',
         body: JSON.stringify({
           feeRules: {
@@ -62,6 +66,8 @@ export default function FeeConfigurationPage() {
           },
         }),
       });
+      setFeeRules(saved.feeRules);
+      setCurrencySymbol(saved.feeRules.currencySymbol);
       setSuccess('Global fee billing rules updated.');
     } catch (err: any) {
       setError(err?.message || 'Failed to save fee rules.');
@@ -89,11 +95,17 @@ export default function FeeConfigurationPage() {
   };
 
   const toggleActive = async (item: any) => {
-    await apiRequest(`/fees/structures/${item._id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ isActive: !item.isActive }),
-    });
-    await loadData();
+    setError('');
+    setSuccess('');
+    try {
+      await apiRequest(`/fees/structures/${item._id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: !item.isActive }),
+      });
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update the fee category.');
+    }
   };
 
   return (
@@ -166,7 +178,8 @@ export default function FeeConfigurationPage() {
               </label>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-[#0F4C3A] text-white font-semibold cursor-pointer"
+                disabled={!ready}
+                className="px-4 py-2 rounded-lg bg-[#0F4C3A] text-white font-semibold disabled:opacity-40 cursor-pointer"
               >
                 Save Rules
               </button>

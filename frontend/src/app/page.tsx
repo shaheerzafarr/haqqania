@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { IslamicSeal } from '@/components/IslamicSeal';
-import { useAuth } from '@/context/AuthContext';
+import { homePath, useAuth } from '@/context/AuthContext';
 
 export default function HomePage() {
   const { user, loading } = useAuth();
@@ -13,10 +13,8 @@ export default function HomePage() {
     if (loading) return;
     if (!user) {
       router.replace('/login');
-    } else if (user.role?.name === 'teacher') {
-      router.replace('/teacher/attendance');
     } else {
-      router.replace('/dashboard');
+      router.replace(homePath(user));
     }
   }, [user, loading, router]);
 

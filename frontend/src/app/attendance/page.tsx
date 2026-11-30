@@ -17,6 +17,8 @@ import {
   currentMonthKey,
   formatMinutes,
   formatTime,
+  toDateTimeLocalValue,
+  toIsoFromDateAndTime,
 } from '@/lib/api';
 
 export default function AdminAttendancePage() {
@@ -26,6 +28,10 @@ export default function AdminAttendancePage() {
   const [teacherId, setTeacherId] = useState('');
   const [teachers, setTeachers] = useState<any[]>([]);
   const [records, setRecords] = useState<any[]>([]);
+  const [attendanceRules, setAttendanceRules] = useState<any>({
+    expectedCheckInTime: '08:00',
+    expectedCheckOutTime: '15:00',
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -33,7 +39,8 @@ export default function AdminAttendancePage() {
   // Correction modal
   const [correctModal, setCorrectModal] = useState<any>(null);
   const [correctForm, setCorrectForm] = useState({
-    totalInsideMinutes: 0,
+    firstCheckInTime: '',
+    lastCheckOutTime: '',
     status: 'corrected',
     reason: '',
   });
@@ -44,7 +51,8 @@ export default function AdminAttendancePage() {
     teacherId: '',
     dateKey: currentDateKey(),
     status: 'present',
-    totalInsideMinutes: 360,
+    checkInTime: '08:00',
+    checkOutTime: '15:00',
     reason: '',
   });
 
@@ -56,12 +64,19 @@ export default function AdminAttendancePage() {
       else qs.set('month', monthKey);
       if (teacherId) qs.set('teacherId', teacherId);
 
-      const [attRes, teachRes] = await Promise.all([
+      const [attRes, teachRes, settingsRes] = await Promise.all([
         apiRequest<{ records: any[] }>(`/attendance?${qs.toString()}`),
         apiRequest<{ teachers: any[] }>('/teachers'),
+        apiRequest<any>('/school-settings'),
       ]);
       setRecords(attRes.records || []);
       setTeachers(teachRes.teachers || []);
+      setAttendanceRules(
+        settingsRes?.attendanceRules || {
+          expectedCheckInTime: '08:00',
+          expectedCheckOutTime: '15:00',
+        },
+      );
     } catch (err: any) {
       setError(err?.message || 'Failed to load attendance.');
     } finally {
@@ -76,8 +91,15 @@ export default function AdminAttendancePage() {
   const openCorrect = (rec: any) => {
     setCorrectModal(rec);
     setCorrectForm({
-      totalInsideMinutes: rec.totalInsideMinutes || 0,
-      status: 'corrected',
+      firstCheckInTime:
+        toDateTimeLocalValue(rec.firstCheckInAt).split('T')[1] ||
+        attendanceRules.expectedCheckInTime ||
+        '08:00',
+      lastCheckOutTime:
+        toDateTimeLocalValue(rec.lastCheckOutAt).split('T')[1] ||
+        attendanceRules.expectedCheckOutTime ||
+        '15:00',
+      status: rec.status === 'absent' ? 'present' : 'corrected',
       reason: '',
     });
   };
@@ -91,13 +113,22 @@ export default function AdminAttendancePage() {
       await apiRequest(`/attendance/${correctModal._id}/correct`, {
         method: 'PATCH',
         body: JSON.stringify({
-          totalInsideMinutes: Number(correctForm.totalInsideMinutes),
+          firstCheckInAt: toIsoFromDateAndTime(
+            correctModal.dateKey,
+            correctForm.firstCheckInTime,
+          ),
+          lastCheckOutAt: toIsoFromDateAndTime(
+            correctModal.dateKey,
+            correctForm.lastCheckOutTime,
+          ),
           status: correctForm.status,
           reason: correctForm.reason,
         }),
       });
       setCorrectModal(null);
-      setSuccess('Attendance record corrected and logged to audit trail.');
+      setSuccess(
+        'Attendance corrected. Inside time, late minutes, and half-day calculation have been recalculated.',
+      );
       await loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to correct attendance.');
@@ -109,15 +140,32 @@ export default function AdminAttendancePage() {
     setError('');
     setSuccess('');
     try {
+      const isAbsent = manualForm.status === 'absent';
       await apiRequest('/attendance/manual', {
         method: 'POST',
         body: JSON.stringify({
-          ...manualForm,
-          totalInsideMinutes: Number(manualForm.totalInsideMinutes),
+          teacherId: manualForm.teacherId,
+          dateKey: manualForm.dateKey,
+          status: manualForm.status,
+          reason: manualForm.reason,
+          firstCheckInAt: isAbsent
+            ? undefined
+            : toIsoFromDateAndTime(
+                manualForm.dateKey,
+                manualForm.checkInTime,
+              ),
+          lastCheckOutAt: isAbsent
+            ? undefined
+            : toIsoFromDateAndTime(
+                manualForm.dateKey,
+                manualForm.checkOutTime,
+              ),
         }),
       });
       setManualModal(false);
-      setSuccess('Manual attendance record saved.');
+      setSuccess(
+        'Manual attendance saved. Late, inside time, and half-day values were calculated from the entered times.',
+      );
       await loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to save manual attendance.');
@@ -135,7 +183,8 @@ export default function AdminAttendancePage() {
               teacherId: teachers[0]?._id || '',
               dateKey,
               status: 'present',
-              totalInsideMinutes: 360,
+              checkInTime: attendanceRules.expectedCheckInTime || '08:00',
+              checkOutTime: attendanceRules.expectedCheckOutTime || '15:00',
               reason: '',
             });
             setManualModal(true);
@@ -260,6 +309,15 @@ export default function AdminAttendancePage() {
                       </td>
                       <td className="px-4 py-3 text-xs text-[#53615B]">
                         {(rec.events || []).length} punch(es)
+                        {rec.verificationMethod && (
+                          <span className="block text-[11px] text-[#7A8681]">
+                            {rec.verificationMethod === 'gps_face'
+                              ? 'GPS + face'
+                              : rec.verificationMethod === 'manual'
+                                ? 'Manual'
+                                : 'GPS only'}
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-semibold tabular-nums">
                         {formatMinutes(rec.totalInsideMinutes)}
@@ -298,33 +356,76 @@ export default function AdminAttendancePage() {
             </strong>{' '}
             · Date: <strong>{correctModal?.dateKey}</strong>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#53615B] mb-1">
-              Total Inside Minutes
-            </label>
-            <input
-              type="number"
-              min={0}
-              required
-              value={correctForm.totalInsideMinutes}
-              onChange={(e) =>
-                setCorrectForm({
-                  ...correctForm,
-                  totalInsideMinutes: Number(e.target.value),
-                })
-              }
-              className="w-full px-3 py-2 text-sm border border-[#DFD7C6] rounded-lg tabular-nums"
-            />
-          </div>
+          {correctForm.status !== 'absent' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#53615B] mb-1">
+                    Check In Time *
+                  </label>
+                  <input
+                    type="time"
+                    required
+                    value={correctForm.firstCheckInTime}
+                    onChange={(e) =>
+                      setCorrectForm({
+                        ...correctForm,
+                        firstCheckInTime: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-[#DFD7C6] rounded-lg tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#53615B] mb-1">
+                    Check Out Time *
+                  </label>
+                  <input
+                    type="time"
+                    required
+                    value={correctForm.lastCheckOutTime}
+                    onChange={(e) =>
+                      setCorrectForm({
+                        ...correctForm,
+                        lastCheckOutTime: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-[#DFD7C6] rounded-lg tabular-nums"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-[#7A8681]">
+                Date is fixed to {correctModal?.dateKey}. Only the times can be
+                changed; inside time, late minutes, and half-day status are
+                recalculated from them.
+              </p>
+            </>
+          )}
           <div>
             <label className="block text-xs font-semibold text-[#53615B] mb-1">
               Status
             </label>
             <select
               value={correctForm.status}
-              onChange={(e) =>
-                setCorrectForm({ ...correctForm, status: e.target.value })
-              }
+              onChange={(e) => {
+                const nextStatus = e.target.value;
+                setCorrectForm({
+                  ...correctForm,
+                  status: nextStatus,
+                  firstCheckInTime:
+                    nextStatus === 'absent'
+                      ? ''
+                      : correctForm.firstCheckInTime ||
+                        attendanceRules.expectedCheckInTime ||
+                        '08:00',
+                  lastCheckOutTime:
+                    nextStatus === 'absent'
+                      ? ''
+                      : correctForm.lastCheckOutTime ||
+                        attendanceRules.expectedCheckOutTime ||
+                        '15:00',
+                });
+              }}
               className="w-full px-3 py-2 text-sm border border-[#DFD7C6] rounded-lg bg-white"
             >
               <option value="corrected">Corrected</option>
@@ -412,9 +513,25 @@ export default function AdminAttendancePage() {
               </label>
               <select
                 value={manualForm.status}
-                onChange={(e) =>
-                  setManualForm({ ...manualForm, status: e.target.value })
-                }
+                onChange={(e) => {
+                  const nextStatus = e.target.value;
+                  setManualForm({
+                    ...manualForm,
+                    status: nextStatus,
+                    checkInTime:
+                      nextStatus === 'absent'
+                        ? ''
+                        : manualForm.checkInTime ||
+                          attendanceRules.expectedCheckInTime ||
+                          '08:00',
+                    checkOutTime:
+                      nextStatus === 'absent'
+                        ? ''
+                        : manualForm.checkOutTime ||
+                          attendanceRules.expectedCheckOutTime ||
+                          '15:00',
+                  });
+                }}
                 className="w-full px-3 py-2 text-sm border border-[#DFD7C6] rounded-lg bg-white"
               >
                 <option value="present">Present</option>
@@ -424,23 +541,52 @@ export default function AdminAttendancePage() {
               </select>
             </div>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#53615B] mb-1">
-              Total Inside Minutes
-            </label>
-            <input
-              type="number"
-              min={0}
-              value={manualForm.totalInsideMinutes}
-              onChange={(e) =>
-                setManualForm({
-                  ...manualForm,
-                  totalInsideMinutes: Number(e.target.value),
-                })
-              }
-              className="w-full px-3 py-2 text-sm border border-[#DFD7C6] rounded-lg tabular-nums"
-            />
-          </div>
+          {manualForm.status !== 'absent' && (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#53615B] mb-1">
+                    Check In *
+                  </label>
+                  <input
+                    type="time"
+                    required
+                    value={manualForm.checkInTime}
+                    onChange={(e) =>
+                      setManualForm({
+                        ...manualForm,
+                        checkInTime: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-[#DFD7C6] rounded-lg tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#53615B] mb-1">
+                    Check Out{manualForm.status === 'present' ? '' : ' *'}
+                  </label>
+                  <input
+                    type="time"
+                    required={manualForm.status !== 'present'}
+                    value={manualForm.checkOutTime}
+                    onChange={(e) =>
+                      setManualForm({
+                        ...manualForm,
+                        checkOutTime: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-[#DFD7C6] rounded-lg tabular-nums"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-[#7A8681]">
+                Inside time, late minutes, and half-day status are calculated
+                from these times. Choose Absent to clear them. For a teacher who
+                is still inside, choose Present and leave Check Out empty so they
+                can check out later.
+              </p>
+            </>
+          )}
           <div>
             <label className="block text-xs font-semibold text-[#53615B] mb-1">
               Reason *

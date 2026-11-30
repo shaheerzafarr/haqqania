@@ -103,7 +103,7 @@ export default function TeacherSalariesPage() {
     setError('');
     setSuccess('');
     try {
-      await apiRequest('/school-settings/salary-rules', {
+      const saved = await apiRequest('/school-settings/salary-rules', {
         method: 'PATCH',
         body: JSON.stringify({
           defaultWorkingDaysPerMonth: Number(
@@ -113,12 +113,13 @@ export default function TeacherSalariesPage() {
           halfDayHoursThreshold: Number(
             salaryRules.halfDayHoursThreshold || 5,
           ),
-          lateGraceMinutes: Number(salaryRules.lateGraceMinutes || 15),
+          lateGraceMinutes: Number(salaryRules.lateGraceMinutes ?? 15),
           allowAdminSalaryOverride: Boolean(
             salaryRules.allowAdminSalaryOverride,
           ),
         }),
       });
+      setSalaryRules(saved.salaryRules);
       setRulesOpen(false);
       setSuccess('Salary calculation rules updated.');
     } catch (err: any) {

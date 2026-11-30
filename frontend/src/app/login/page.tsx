@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import { IslamicSeal, SectionDivider } from '@/components/IslamicSeal';
 import { AlertMessage } from '@/components/Ui';
-import { useAuth } from '@/context/AuthContext';
+import { homePath, useAuth } from '@/context/AuthContext';
 import { apiRequest } from '@/lib/api';
 
 export default function LoginPage() {
@@ -30,9 +30,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (user) {
-      router.replace(
-        user.role?.name === 'teacher' ? '/teacher/attendance' : '/dashboard',
-      );
+      router.replace(homePath(user));
     }
   }, [user, router]);
 
@@ -42,11 +40,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       const loggedIn = await login(email, password);
-      router.replace(
-        loggedIn.role?.name === 'teacher'
-          ? '/teacher/attendance'
-          : '/dashboard',
-      );
+      router.replace(homePath(loggedIn));
     } catch (err: any) {
       setError(err?.message || 'Unable to sign in. Check your credentials.');
     } finally {

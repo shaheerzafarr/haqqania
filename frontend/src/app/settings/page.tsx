@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppShell } from '@/components/AppShell';
 import { AlertMessage, Card, CardHeader } from '@/components/Ui';
 import { useAuth } from '@/context/AuthContext';
@@ -21,6 +21,16 @@ export default function SettingsPage() {
   });
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  // After a page refresh the user arrives later than the first render.
+  const { firstName, lastName, phone } = user || {};
+  useEffect(() => {
+    setProfile({
+      firstName: firstName || '',
+      lastName: lastName || '',
+      phone: phone || '',
+    });
+  }, [firstName, lastName, phone]);
 
   const handleProfileSave = async (e: React.FormEvent) => {
     e.preventDefault();

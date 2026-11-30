@@ -82,7 +82,7 @@ export function StatusBadge({ status }: { status: string }) {
     ['paid', 'active', 'present', 'completed', 'checked_in', 'sent'].includes(s)
   ) {
     classes = 'bg-[#E7F3ED] text-[#0F5132] border-[#C5E2D3]';
-  } else if (['partial', 'temp_out', 'corrected', 'skipped'].includes(s)) {
+  } else if (['partial', 'temp_out', 'corrected', 'skipped', 'disabled'].includes(s)) {
     classes = 'bg-[#FBF3DC] text-[#855A10] border-[#EAD6A4]';
   } else if (
     ['unpaid', 'overdue', 'inactive', 'absent', 'failed'].includes(s)

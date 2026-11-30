@@ -47,6 +47,7 @@ export default function TeachersPage() {
     absenceDeductionAmount: '0',
     lateDeductionAmount: '0',
     halfDayDeductionAmount: '0',
+    biometricRequired: true,
     notes: '',
   });
 
@@ -94,6 +95,7 @@ export default function TeachersPage() {
       absenceDeductionAmount: '0',
       lateDeductionAmount: '0',
       halfDayDeductionAmount: '0',
+      biometricRequired: true,
       notes: '',
     });
     setModalOpen(true);
@@ -112,6 +114,7 @@ export default function TeachersPage() {
       absenceDeductionAmount: String(t.absenceDeductionAmount ?? 0),
       lateDeductionAmount: String(t.lateDeductionAmount ?? 0),
       halfDayDeductionAmount: String(t.halfDayDeductionAmount ?? 0),
+      biometricRequired: t.userId?.biometricRequired !== false,
       notes: t.notes || '',
     });
     setModalOpen(true);
@@ -134,6 +137,7 @@ export default function TeachersPage() {
         absenceDeductionAmount: toAmount(form.absenceDeductionAmount),
         lateDeductionAmount: toAmount(form.lateDeductionAmount),
         halfDayDeductionAmount: toAmount(form.halfDayDeductionAmount),
+        biometricRequired: form.biometricRequired,
         notes: form.notes,
       };
 
@@ -149,7 +153,7 @@ export default function TeachersPage() {
           body: JSON.stringify(payload),
         });
         setSuccess(
-          'Teacher account created. The auto-generated password has been emailed.',
+          'Teacher account created. The sign-in details have been emailed.',
         );
       }
       setModalOpen(false);
@@ -300,6 +304,11 @@ export default function TeachersPage() {
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge status={t.status} />
+                        {t.userId?.biometricRequired === false && (
+                          <div className="mt-1 text-[11px] text-[#7A8681]">
+                            Location only
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right space-x-2">
                         <button
@@ -539,6 +548,29 @@ export default function TeachersPage() {
               Settings is counted as a half day.
             </p>
           </div>
+
+          <label className="flex items-start gap-2.5 p-3.5 rounded-lg bg-[#FAF8F4] border border-[#EAE3D5] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={form.biometricRequired}
+              onChange={(e) =>
+                setForm({ ...form, biometricRequired: e.target.checked })
+              }
+              className="mt-0.5"
+            />
+            <span className="text-sm">
+              <span className="font-semibold text-[#1A2420]">Requires biometric</span>
+              <span className="block text-xs text-[#53615B]">
+                {form.biometricRequired
+                  ? 'The teacher registers their face at first sign-in and needs it for every check-in and checkout.'
+                  : `Attendance is marked with location only.${
+                      editing && editing.userId?.biometricRequired !== false
+                        ? ' If this teacher has registered their face, it is deleted when you save.'
+                        : ''
+                    }`}
+              </span>
+            </span>
+          </label>
 
           <div>
             <label className="block text-xs font-semibold text-[#53615B] mb-1">

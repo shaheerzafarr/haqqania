@@ -20,6 +20,7 @@ import {
   Megaphone,
   Menu,
   Receipt,
+  ScanFace,
   Settings,
   ShieldCheck,
   Sliders,
@@ -63,6 +64,7 @@ const SUPER_ADMIN_NAV: NavItem[] = [
 const TEACHER_NAV: NavItem[] = [
   { label: 'Mark Attendance', href: '/teacher/attendance', icon: MapPin },
   { label: 'Attendance History', href: '/teacher/history', icon: Clock },
+  { label: 'Biometric', href: '/teacher/biometric', icon: ScanFace },
   { label: 'My Salaries', href: '/teacher/salaries', icon: Wallet },
   { label: 'Announcements', href: '/announcements', icon: Megaphone },
   { label: 'Settings', href: '/settings', icon: Settings },
@@ -90,7 +92,15 @@ export function AppShell({
     }
   }, [loading, user, router]);
 
-  if (loading || !user) {
+  // First sign-in: nothing but the face scan until it is done. The server enforces
+  // the same rule.
+  const enrolling = Boolean(user?.faceEnrollmentRequired);
+  const redirecting = enrolling && pathname !== '/teacher/biometric';
+  useEffect(() => {
+    if (redirecting) router.replace('/teacher/biometric');
+  }, [redirecting, router]);
+
+  if (loading || !user || redirecting) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F4ED] text-[#0F4C3A]">
         <IslamicSeal className="w-12 h-12 animate-pulse" />
@@ -105,7 +115,11 @@ export function AppShell({
   const isTeacher = roleName === 'teacher';
   const isSuperAdmin = roleName === 'super-admin';
 
-  const primaryNav = isTeacher ? TEACHER_NAV : ADMIN_NAV;
+  const teacherNav =
+    user.biometricRequired === false
+      ? TEACHER_NAV.filter((item) => item.href !== '/teacher/biometric')
+      : TEACHER_NAV;
+  const primaryNav = enrolling ? [] : isTeacher ? teacherNav : ADMIN_NAV;
 
   const roleLabel =
     roleName === 'super-admin'

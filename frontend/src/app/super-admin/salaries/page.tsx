@@ -25,16 +25,17 @@ export default function SalaryConfigurationPage() {
     setError('');
     setSuccess('');
     try {
-      await apiRequest('/school-settings/salary-rules', {
+      const saved = await apiRequest('/school-settings/salary-rules', {
         method: 'PATCH',
         body: JSON.stringify({
           defaultWorkingDaysPerMonth: Number(rules.defaultWorkingDaysPerMonth),
           dailyExpectedHours: Number(rules.dailyExpectedHours),
           halfDayHoursThreshold: Number(rules.halfDayHoursThreshold || 5),
-          lateGraceMinutes: Number(rules.lateGraceMinutes || 15),
+          lateGraceMinutes: Number(rules.lateGraceMinutes ?? 15),
           allowAdminSalaryOverride: Boolean(rules.allowAdminSalaryOverride),
         }),
       });
+      setRules(saved.salaryRules);
       setSuccess('Global teacher salary rules updated.');
     } catch (err: any) {
       setError(err?.message || 'Failed to save salary rules.');

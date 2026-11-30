@@ -127,11 +127,14 @@ export default function StudentsPage() {
         studentName: form.studentName,
         guardianName: form.guardianName,
         guardianPhone: form.guardianPhone,
-        guardianEmail: form.guardianEmail || undefined,
+        // When editing, an emptied field must be sent or the old value stays.
+        guardianEmail: editing
+          ? form.guardianEmail.trim()
+          : form.guardianEmail || undefined,
         admissionDate: form.admissionDate || undefined,
         monthlyFee: Number(form.monthlyFee),
         defaultDiscount: Number(form.defaultDiscount),
-        notes: form.notes || undefined,
+        notes: editing ? form.notes : form.notes || undefined,
       };
 
       if (editing) {

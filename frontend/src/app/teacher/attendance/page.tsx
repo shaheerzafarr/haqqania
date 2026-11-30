@@ -1,48 +1,109 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   CheckCircle2,
   Clock,
+  Loader2,
   LocateFixed,
   LogIn,
   LogOut,
   MapPin,
   PauseCircle,
   PlayCircle,
+  ScanFace,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
-import {
-  AlertMessage,
-  Card,
-  CardHeader,
-  StatusBadge,
-} from '@/components/Ui';
+import { FaceCapture, SessionView } from '@/components/FaceCapture';
+import { AlertMessage, Card, CardHeader, StatusBadge } from '@/components/Ui';
 import { apiRequest, formatMinutes, formatTime } from '@/lib/api';
+import { openCamera, readGps, stopCamera } from '@/lib/device';
 
-interface GpsReading {
-  latitude: number;
-  longitude: number;
-  accuracyMeters: number;
+type EventType =
+  | 'first_check_in'
+  | 'temp_check_out'
+  | 'return_check_in'
+  | 'final_check_out';
+
+const SUCCESS: Record<EventType, string> = {
+  first_check_in: 'Attendance marked. You are checked in.',
+  temp_check_out: 'Temporary checkout marked.',
+  return_check_in: 'Return check-in marked.',
+  final_check_out: 'Checkout marked for today.',
+};
+
+const ACTIONS: {
+  type: EventType;
+  label: string;
+  from: string;
+  icon: React.ComponentType<{ className?: string }>;
+  color: string;
+}[] = [
+  {
+    type: 'first_check_in',
+    label: 'Check In',
+    from: 'not_checked_in',
+    icon: LogIn,
+    color: 'bg-[#0F4C3A] hover:bg-[#0B3A2C]',
+  },
+  {
+    type: 'return_check_in',
+    label: 'Return Check-In',
+    from: 'temp_out',
+    icon: PlayCircle,
+    color: 'bg-[#0F4C3A] hover:bg-[#0B3A2C]',
+  },
+  {
+    type: 'temp_check_out',
+    label: 'Temporary Checkout',
+    from: 'checked_in',
+    icon: PauseCircle,
+    color: 'bg-[#A67C2E] hover:bg-[#8E6822]',
+  },
+  {
+    type: 'final_check_out',
+    label: 'Checkout (End of Day)',
+    from: 'checked_in',
+    icon: LogOut,
+    color: 'bg-[#1A2420] hover:bg-black',
+  },
+];
+
+/** Why a reading was not accepted, or null when it was. */
+function zoneProblem(location: any): string | null {
+  if (!location || location.accepted) return null;
+  return location.accuracyOk
+    ? `You are outside the madrasa zone: ${Math.round(location.distanceMeters)}m from the entrance (allowed ${location.allowedRadiusMeters}m).`
+    : `Your location is not accurate enough (±${Math.round(location.accuracyMeters)}m, allowed ${location.maxGpsAccuracyMeters}m). Move outdoors or near a window and refresh.`;
 }
 
 export default function TeacherAttendancePage() {
-  const [todayData, setTodayData] = useState<any>(null);
-  const [gps, setGps] = useState<GpsReading | null>(null);
-  const [verification, setVerification] = useState<any>(null);
-  const [gpsStatus, setGpsStatus] = useState<string>(
-    'Acquiring GPS coordinates...',
-  );
+  const [today, setToday] = useState<any>(null);
+  const [biometric, setBiometric] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [marking, setMarking] = useState(false);
+
+  const [location, setLocation] = useState<any>(null);
+  const [gpsError, setGpsError] = useState('');
+  const [gpsBusy, setGpsBusy] = useState(false);
+
+  const [pending, setPending] = useState<EventType | null>(null);
+  const [capture, setCapture] = useState<{
+    stream: MediaStream;
+    session: SessionView;
+  } | null>(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const mounted = useRef(true);
 
-  const loadToday = useCallback(async () => {
-    setLoading(true);
+  const loadStatus = useCallback(async () => {
     try {
-      const res = await apiRequest('/attendance/me/today');
-      setTodayData(res);
+      const [t, b] = await Promise.all([
+        apiRequest('/attendance/me/today'),
+        apiRequest('/biometrics/me'),
+      ]);
+      setToday(t);
+      setBiometric(b);
     } catch (err: any) {
       setError(err?.message || 'Failed to load attendance status.');
     } finally {
@@ -50,243 +111,235 @@ export default function TeacherAttendancePage() {
     }
   }, []);
 
-  const refreshLocation = useCallback(() => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsStatus('Geolocation is not supported on this device/browser.');
-      return;
+  /** Reads GPS and has the server judge it. Throws with a displayable message. */
+  const locate = useCallback(async () => {
+    setGpsBusy(true);
+    setGpsError('');
+    setLocation(null);
+    try {
+      const reading = await readGps();
+      const result = await apiRequest('/attendance/verify-location', {
+        method: 'POST',
+        body: JSON.stringify(reading),
+      });
+      setLocation(result);
+      return { reading, result };
+    } catch (err: any) {
+      setGpsError(err?.message || 'Unable to retrieve your current location.');
+      throw err;
+    } finally {
+      setGpsBusy(false);
     }
-
-    setGpsStatus('Locking high-accuracy GPS...');
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const reading: GpsReading = {
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          accuracyMeters: Math.round(pos.coords.accuracy),
-        };
-        setGps(reading);
-        setGpsStatus('GPS coordinates locked.');
-        try {
-          const v = await apiRequest('/attendance/verify-location', {
-            method: 'POST',
-            body: JSON.stringify(reading),
-          });
-          setVerification(v);
-        } catch {
-          setVerification(null);
-        }
-      },
-      (err) => {
-        setGpsStatus(
-          `Unable to read GPS (${err.message}). Please allow location permissions.`,
-        );
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
-    );
   }, []);
 
   useEffect(() => {
-    loadToday();
-    refreshLocation();
-  }, [loadToday, refreshLocation]);
+    mounted.current = true;
+    loadStatus();
+    locate().catch(() => undefined);
+    if (new URLSearchParams(window.location.search).has('registered')) {
+      setSuccess('Your face is registered. You can now mark attendance.');
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    return () => {
+      mounted.current = false;
+    };
+  }, [loadStatus, locate]);
 
-  const handleMark = async (
-    eventType:
-      | 'first_check_in'
-      | 'temp_check_out'
-      | 'return_check_in'
-      | 'final_check_out',
-  ) => {
+  const begin = async (type: EventType) => {
     setError('');
     setSuccess('');
-
-    if (!gps) {
-      setError(
-        'Waiting for GPS coordinates. Tap "Refresh GPS" and enable location access.',
-      );
-      return;
-    }
-
-    setMarking(true);
+    setPending(type);
+    let stream: MediaStream | null = null;
     try {
-      await apiRequest('/attendance/mark', {
-        method: 'POST',
-        body: JSON.stringify({
-          eventType,
-          latitude: gps.latitude,
-          longitude: gps.longitude,
-          accuracyMeters: gps.accuracyMeters,
-        }),
-      });
-      const labels: Record<string, string> = {
-        first_check_in: 'Arrival check-in recorded.',
-        temp_check_out: 'Temporary checkout recorded.',
-        return_check_in: 'Return check-in recorded.',
-        final_check_out: 'Final checkout recorded for today.',
-      };
-      setSuccess(labels[eventType]);
-      await loadToday();
+      const { reading, result } = await locate();
+      const problem = zoneProblem(result);
+      if (problem) throw new Error(problem);
+      const body = JSON.stringify({ eventType: type, ...reading });
+
+      if (!biometric?.faceVerificationRequired) {
+        await apiRequest('/attendance/mark', { method: 'POST', body });
+        setSuccess(SUCCESS[type]);
+        await loadStatus();
+        setPending(null);
+        return;
+      }
+
+      stream = await openCamera();
+      const session = mounted.current
+        ? await apiRequest<SessionView>('/attendance/verification', {
+            method: 'POST',
+            body,
+          })
+        : null;
+      if (!session || !mounted.current) {
+        stopCamera(stream);
+        return;
+      }
+      setCapture({ stream, session });
     } catch (err: any) {
-      setError(err?.message || 'Attendance event rejected.');
-    } finally {
-      setMarking(false);
+      stopCamera(stream);
+      setPending(null);
+      setError(err?.message || 'Attendance could not be marked.');
     }
   };
 
-  const state = todayData?.currentState || 'not_checked_in';
-  const attendance = todayData?.attendance;
+  const finish = async (result: SessionView) => {
+    setCapture(null);
+    if (result.state === 'passed' && pending) setSuccess(SUCCESS[pending]);
+    else setError(`${result.message || 'Please try again.'} Attendance was not marked.`);
+    setPending(null);
+    await loadStatus();
+  };
+
+  const abort = async (message: string) => {
+    setCapture(null);
+    setPending(null);
+    setError(`${message} Attendance was not marked.`);
+    await loadStatus();
+  };
+
+  const state = today?.currentState || 'not_checked_in';
+  const attendance = today?.attendance;
+  const faceRequired = Boolean(biometric?.faceVerificationRequired);
+  const blocked = faceRequired && biometric?.enrollmentStatus !== 'active';
+  const problem = gpsError || zoneProblem(location);
+  const inZone = Boolean(location?.accepted);
+  const available = ACTIONS.filter((a) => a.from === state);
 
   return (
     <AppShell
       title="Mark Attendance"
-      subtitle="GPS-verified daily check-in and checkout"
-      actions={
-        <button
-          onClick={refreshLocation}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DFD7C6] bg-white text-sm font-medium text-[#0F4C3A] cursor-pointer"
-        >
-          <LocateFixed className="w-4 h-4" />
-          Refresh GPS
-        </button>
-      }
+      subtitle="Available when you are in the zone"
     >
-      <div className="space-y-6 max-w-3xl mx-auto">
-        {error && <AlertMessage type="error" message={error} />}
-        {success && <AlertMessage type="success" message={success} />}
+      <div className="space-y-5 max-w-2xl mx-auto">
+        <div aria-live="assertive" className="space-y-3 empty:hidden">
+          {error && <AlertMessage type="error" message={error} />}
+          {success && <AlertMessage type="success" message={success} />}
+        </div>
 
-        {/* Location Verification Status Card */}
-        <Card className="p-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#1A2420]">
-                <MapPin className="w-4 h-4 text-[#A67C2E]" />
-                <span>Madrasa Geofence Verification</span>
-              </div>
-              <p className="text-xs text-[#53615B]">{gpsStatus}</p>
-              {gps && (
-                <p className="text-xs text-[#7A8681] tabular-nums">
-                  Your GPS: {gps.latitude.toFixed(6)}, {gps.longitude.toFixed(6)}{' '}
-                  (±{gps.accuracyMeters}m)
-                </p>
+        {capture ? (
+          <Card className="p-5 max-w-md mx-auto">
+            <FaceCapture
+              stream={capture.stream}
+              initial={capture.session}
+              basePath="/attendance/verification"
+              onFinished={finish}
+              onAborted={abort}
+            />
+          </Card>
+        ) : (
+          <Card className="p-5 space-y-5">
+            <div
+              role="status"
+              className={`flex items-center gap-3 rounded-lg border px-4 py-3 text-sm ${
+                gpsBusy || (!inZone && !problem)
+                  ? 'border-[#DFD7C6] bg-[#FAF8F4] text-[#53615B]'
+                  : inZone
+                    ? 'border-[#C5E2D3] bg-[#E7F3ED] text-[#0F5132]'
+                    : 'border-[#F0C6C1] bg-[#FBE9E7] text-[#9A2B20]'
+              }`}
+            >
+              {gpsBusy ? (
+                <Loader2 className="w-5 h-5 shrink-0 animate-spin" />
+              ) : (
+                <MapPin className="w-5 h-5 shrink-0" />
               )}
+              <span className="flex-1 min-w-0">
+                {gpsBusy
+                  ? 'Checking your location…'
+                  : inZone
+                    ? location.required
+                      ? `You are in the zone (${Math.round(location.distanceMeters)}m from the entrance).`
+                      : 'Location is not required today.'
+                    : problem || 'Your location has not been checked yet.'}
+              </span>
+              <button
+                onClick={() => locate().catch(() => undefined)}
+                disabled={gpsBusy || Boolean(pending)}
+                className="inline-flex items-center gap-1.5 shrink-0 font-semibold underline disabled:opacity-50 cursor-pointer"
+              >
+                <LocateFixed className="w-4 h-4" />
+                Refresh
+              </button>
             </div>
 
-            {verification && (
-              <div
-                className={`px-3.5 py-2 rounded-lg border text-xs font-semibold tabular-nums ${
-                  verification.accepted
-                    ? 'bg-[#E7F3ED] border-[#C5E2D3] text-[#0F5132]'
-                    : 'bg-[#FBE9E7] border-[#F0C6C1] text-[#9A2B20]'
-                }`}
-              >
-                {verification.accepted
-                  ? `Inside Radius (${Math.round(verification.distanceMeters)}m / ${verification.allowedRadiusMeters}m)`
-                  : `Outside Radius (${Math.round(verification.distanceMeters)}m / ${verification.allowedRadiusMeters}m)`}
+            {loading ? (
+              <p className="text-sm text-[#53615B]">Loading…</p>
+            ) : blocked ? (
+              <div className="space-y-3">
+                <p className="text-sm text-[#53615B]">
+                  Register your face first. You cannot mark attendance without it.
+                </p>
+                <Link
+                  href="/teacher/biometric"
+                  className="flex items-center justify-center gap-2.5 py-5 px-4 rounded-xl bg-[#0F4C3A] hover:bg-[#0B3A2C] text-white font-semibold"
+                >
+                  <ScanFace className="w-5 h-5" />
+                  Register My Face
+                </Link>
+              </div>
+            ) : state === 'checked_out' ? (
+              <p className="flex items-center gap-2 text-sm text-[#0F5132]">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                Attendance completed for today.
+              </p>
+            ) : (
+              <div className="grid gap-3">
+                {available.map(({ type, label, icon: Icon, color }) => (
+                  <button
+                    key={type}
+                    onClick={() => begin(type)}
+                    disabled={
+                      Boolean(pending) || gpsBusy || Boolean(zoneProblem(location))
+                    }
+                    className={`flex items-center justify-center gap-2.5 py-5 px-4 rounded-xl text-white font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors ${color}`}
+                  >
+                    {pending === type ? (
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    ) : (
+                      <Icon className="w-5 h-5" />
+                    )}
+                    {pending === type ? 'Please wait…' : label}
+                  </button>
+                ))}
               </div>
             )}
-          </div>
-        </Card>
 
-        {/* Action Console */}
+            {faceRequired && !blocked && state !== 'checked_out' && (
+              <p className="text-xs text-[#7A8681]">
+                If the camera or location does not work, ask the administration to
+                record your attendance.
+              </p>
+            )}
+          </Card>
+        )}
+
         <Card>
           <CardHeader
-            title={`Today's Status (${todayData?.dateKey || ''})`}
+            title="Today"
             subtitle={
               attendance
-                ? `Total time inside today: ${formatMinutes(attendance.totalInsideMinutes)}`
-                : 'You have not checked in yet today'
+                ? `Total time inside: ${formatMinutes(attendance.totalInsideMinutes)}`
+                : 'You have not checked in yet'
             }
             right={<StatusBadge status={state} />}
           />
-
-          {loading ? (
-            <div className="p-6 text-sm text-[#53615B]">Loading status...</div>
-          ) : (
-            <div className="p-5 space-y-5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  onClick={() => handleMark('first_check_in')}
-                  disabled={marking || state !== 'not_checked_in'}
-                  className="flex items-center justify-center gap-2.5 py-4 px-4 rounded-xl bg-[#0F4C3A] hover:bg-[#0B3A2C] text-white font-semibold text-sm disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+          {(attendance?.events || []).length > 0 && (
+            <div className="divide-y divide-[#EAE3D5]">
+              {attendance.events.map((evt: any, idx: number) => (
+                <div
+                  key={idx}
+                  className="px-5 py-3 flex items-center justify-between gap-3 text-sm"
                 >
-                  <LogIn className="w-5 h-5" />
-                  First Check-In (Arrival)
-                </button>
-
-                <button
-                  onClick={() => handleMark('temp_check_out')}
-                  disabled={marking || state !== 'checked_in'}
-                  className="flex items-center justify-center gap-2.5 py-4 px-4 rounded-xl bg-[#A67C2E] hover:bg-[#8E6822] text-white font-semibold text-sm disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                >
-                  <PauseCircle className="w-5 h-5" />
-                  Temporary Checkout
-                </button>
-
-                <button
-                  onClick={() => handleMark('return_check_in')}
-                  disabled={marking || state !== 'temp_out'}
-                  className="flex items-center justify-center gap-2.5 py-4 px-4 rounded-xl bg-[#0F4C3A] hover:bg-[#0B3A2C] text-white font-semibold text-sm disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                >
-                  <PlayCircle className="w-5 h-5" />
-                  Return Check-In
-                </button>
-
-                <button
-                  onClick={() => handleMark('final_check_out')}
-                  disabled={marking || state !== 'checked_in'}
-                  className="flex items-center justify-center gap-2.5 py-4 px-4 rounded-xl bg-[#1A2420] hover:bg-black text-white font-semibold text-sm disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                >
-                  <LogOut className="w-5 h-5" />
-                  Final Checkout (End of Day)
-                </button>
-              </div>
-
-              {state === 'checked_out' && (
-                <div className="flex items-center gap-2 p-3 rounded-lg bg-[#E7F3ED] border border-[#C5E2D3] text-sm text-[#0F5132]">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>
-                    Attendance completed for today. Total time inside:{' '}
-                    <strong>
-                      {formatMinutes(attendance?.totalInsideMinutes)}
-                    </strong>
-                    .
+                  <span className="flex items-center gap-2 font-medium capitalize">
+                    <Clock className="w-4 h-4 text-[#A67C2E]" />
+                    {evt.type.replaceAll('_', ' ')}
+                  </span>
+                  <span className="font-semibold tabular-nums">
+                    {formatTime(evt.timestamp)}
                   </span>
                 </div>
-              )}
-
-              {/* Today's Event Timeline */}
-              <div>
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#53615B] mb-2">
-                  Today&apos;s Check-In / Checkout Timeline
-                </h3>
-                {(attendance?.events || []).length === 0 ? (
-                  <p className="text-xs text-[#7A8681]">
-                    No punches recorded yet today.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-[#EAE3D5] border border-[#EAE3D5] rounded-lg">
-                    {(attendance?.events || []).map((evt: any, idx: number) => (
-                      <div
-                        key={idx}
-                        className="px-4 py-2.5 flex items-center justify-between text-sm"
-                      >
-                        <div className="flex items-center gap-2">
-                          <Clock className="w-4 h-4 text-[#A67C2E]" />
-                          <span className="font-medium capitalize">
-                            {evt.type.replaceAll('_', ' ')}
-                          </span>
-                        </div>
-                        <div className="text-right tabular-nums text-xs text-[#53615B]">
-                          <span className="font-semibold text-[#1A2420]">
-                            {formatTime(evt.timestamp)}
-                          </span>{' '}
-                          · {Math.round(evt.distanceMeters)}m from gate
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              ))}
             </div>
           )}
         </Card>

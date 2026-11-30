@@ -18,8 +18,8 @@ const WEEK_DAYS = [
 
 export default function AttendanceConfigPage() {
   const [location, setLocation] = useState({
-    latitude: 24.956027,
-    longitude: 66.997261,
+    latitude: 24.9494894,
+    longitude: 66.9988765,
     allowedRadiusMeters: 120,
     maxGpsAccuracyMeters: 120,
   });
@@ -43,12 +43,19 @@ export default function AttendanceConfigPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
+  // False until the saved values are shown, so that the defaults above cannot be
+  // saved over them.
+  const [ready, setReady] = useState(false);
+
+  const show = (res: any) => {
+    if (res.location) setLocation(res.location);
+    if (res.attendanceRules) setRules(res.attendanceRules);
+    setReady(true);
+  };
+
   useEffect(() => {
     apiRequest<any>('/school-settings')
-      .then((res) => {
-        if (res.location) setLocation(res.location);
-        if (res.attendanceRules) setRules(res.attendanceRules);
-      })
+      .then(show)
       .catch((err: any) =>
         setError(err?.message || 'Failed to load attendance settings.'),
       );
@@ -60,7 +67,7 @@ export default function AttendanceConfigPage() {
     setError('');
     setSuccess('');
     try {
-      await apiRequest('/school-settings', {
+      const saved = await apiRequest('/school-settings', {
         method: 'PATCH',
         body: JSON.stringify({
           location: {
@@ -76,6 +83,7 @@ export default function AttendanceConfigPage() {
           },
         }),
       });
+      show(saved);
       setSuccess('Madrasa geofence and attendance rules saved.');
     } catch (err: any) {
       setError(err?.message || 'Failed to save attendance configuration.');
@@ -135,6 +143,11 @@ export default function AttendanceConfigPage() {
               </button>
             }
           />
+          {!ready ? (
+            <div className="p-6 text-sm text-[#53615B]">
+              {error ? 'Reload the page to try again.' : 'Loading...'}
+            </div>
+          ) : (
           <form onSubmit={handleSave} className="p-5 space-y-5 text-sm">
             {testResult && (
               <div
@@ -346,6 +359,7 @@ export default function AttendanceConfigPage() {
               </button>
             </div>
           </form>
+          )}
         </Card>
       </div>
     </AppShell>
