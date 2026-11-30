@@ -1,0 +1,70 @@
+services:
+  mongo:
+    image: mongo:7
+    container_name: haqqania-mongo
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - haqqania_mongo_data:/data/db
+      - ./backups:/backups
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ../haqqania-backend
+      dockerfile: Dockerfile
+    container_name: haqqania-backend
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 5006
+      APP_NAME: "Haqqania Madrasa"
+      API_PREFIX: "api/v1"
+      MONGODB_URI: "mongodb://mongo:27017/haqqania"
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}"
+      JWT_EXPIRES_IN: "1d"
+      JWT_REFRESH_EXPIRES_IN: "7d"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      ENCRYPTION_KEY: "${ENCRYPTION_KEY:-haqqania_prod_key}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:3000}"
+      EMAIL_PROVIDER: "${EMAIL_PROVIDER:-resend}"
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      EMAIL_FROM: "${EMAIL_FROM:-Haqqania Madrasa <no-reply@yourdomain.com>}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
+      SEED_SUPER_ADMIN_EMAIL: "${SEED_SUPER_ADMIN_EMAIL:-superadmin@haqqania.edu.pk}"
+      SEED_SUPER_ADMIN_PASSWORD: "${SEED_SUPER_ADMIN_PASSWORD:-ChangeMe123!}"
+      SWAGGER_USERNAME: "${SWAGGER_USERNAME:-admin}"
+      SWAGGER_PASSWORD: "${SWAGGER_PASSWORD:-ChangeMeSwagger123!}"
+    ports:
+      - "5006:5006"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE: /api/v1
+        BACKEND_INTERNAL_URL: http://backend:5006
+    container_name: haqqania-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:5006
+    ports:
+      - "3000:3000"
+
+volumes:
+  haqqania_mongo_data:

@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+:root {
+  --bg-parchment: #f7f4ed;
+  --bg-surface: #ffffff;
+  --bg-subtle: #efeae0;
+  --border-stone: #dfd7c6;
+  --border-soft: #eae3d5;
+  --emerald-primary: #0f4c3a;
+  --emerald-hover: #0b3a2c;
+  --emerald-tint: #e8f3ee;
+  --brass-accent: #a67c2e;
+  --brass-tint: #f8f0df;
+  --ink-primary: #1a2420;
+  --ink-secondary: #53615b;
+  --ink-muted: #7a8681;
+}
+
+body {
+  background-color: var(--bg-parchment);
+  color: var(--ink-primary);
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: var(--font-display), Georgia, serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle architectural girih diamond lattice for ceremonial headers only */
+.islamic-lattice-bg {
+  background-color: #0f4c3a;
+  background-image: url("data:image/svg+xml,%3Csvg width='48' height='48' viewBox='0 0 48 48' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23DFC48C' stroke-opacity='0.12' stroke-width='1'%3E%3Cpath d='M24 0L48 24L24 48L0 24Z'/%3E%3Crect x='9' y='9' width='30' height='30'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}
